@@ -9,7 +9,16 @@ repository = "https://github.com/dobr-2008/cuqui-rust-ver"
 
 [dependencies]
 # The Servo web engine, published on crates.io (embedding API: Servo, WebView, ...).
-servo = "0.9.0"
+# We opt out of the default feature set only to drop the devtools server
+# (`default_tooling`); everything else mirrors Servo's defaults.
+servo = { version = "0.9.0", default-features = false, features = [
+    "aws-lc-rs",
+    "bundled",
+    "clipboard",
+    "harfrust",
+    "js_jit",
+    "multiprocess",
+] }
 
 # Windowing / event loop.
 winit = "0.30.13"
@@ -28,3 +37,21 @@ rustls = { version = "0.23", default-features = false, features = [
     "std",
     "tls12",
 ] }
+
+# --- Build tuning -----------------------------------------------------------
+# Compiling the Servo engine is the expensive part. These settings keep a
+# debug build of cuqui usable (the engine must be optimized) while still
+# letting `cargo build` be incremental for our own code.
+
+[profile.dev]
+opt-level = 1   # cuqui itself: quick to rebuild, decent to run
+debug = 1       # limited debug info (full debuginfo for Servo is enormous)
+
+[profile.dev.package."*"]
+opt-level = 3   # every dependency (i.e. the Servo engine) fully optimized
+
+[profile.dev.build-override]
+opt-level = 3   # build scripts and proc macros
+
+[profile.release]
+debug = false   # no debuginfo in release builds
