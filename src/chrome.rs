@@ -534,8 +534,14 @@ impl ChromeUi {
             return;
         }
 
-        let response = ui.allocate_rect(rect, egui::Sense::click());
-        if response.clicked() {
+        // Clicking the page should move keyboard focus away from the address
+        // bar, but the area must not be an interactive egui widget: anything
+        // egui "consumes" here is never forwarded to the WebView.
+        let pressed_inside_page = ui.input(|input| input.pointer.any_pressed())
+            && ui
+                .input(|input| input.pointer.interact_pos())
+                .is_some_and(|position| rect.contains(position));
+        if pressed_inside_page {
             ui.memory_mut(|memory| memory.surrender_focus(egui::Id::unique("cuqui-location")));
         }
 
