@@ -44,6 +44,9 @@ glow = "0.17.0"
 # Used only by the CUQUI_SCREENSHOT debug capture.
 image = { version = "0.25", default-features = false, features = ["png"] }
 
+# Logging (console messages from pages are forwarded to the log).
+log = "0.4"
+
 # Used by the Servo embedding example (URLs, geometry, logging, rendering units).
 url = "2.5"
 euclid = "0.22"

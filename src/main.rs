@@ -591,6 +591,14 @@ impl servo::WebViewDelegate for AppState {
         self.window.set_cursor_visible(cursor != Cursor::None);
         self.window.set_cursor(convert_cursor(cursor));
     }
+
+    fn show_console_message(&self, _: WebView, level: servo::ConsoleLogLevel, message: String) {
+        log::log!(
+            target: "cuqui::console",
+            log::Level::from(level),
+            "{message}"
+        );
+    }
 }
 
 enum App {
