@@ -144,8 +144,11 @@
     }
 
     _rootBounds() {
-      if (this.root) {
-        return this.root.getBoundingClientRect();
+      // The root can be an Element or a Document; a Document (or no root at
+      // all) means "the viewport".
+      const root = this.root;
+      if (root && typeof root.getBoundingClientRect === "function") {
+        return root.getBoundingClientRect();
       }
       const width = window.innerWidth || document.documentElement.clientWidth;
       const height = window.innerHeight || document.documentElement.clientHeight;
