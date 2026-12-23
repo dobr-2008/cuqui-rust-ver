@@ -185,6 +185,7 @@ struct AppState {
     prefs: RefCell<Prefs>,
     prefs_path: PathBuf,
     onboarding_pending: Cell<bool>,
+    debug_js_done: Cell<bool>,
     cursor_position: Cell<DevicePoint>,
     modifiers: Cell<ModifiersState>,
     webview_rect: Cell<egui::Rect>,
@@ -501,7 +502,12 @@ impl AppState {
         };
         static START: OnceLock<Instant> = OnceLock::new();
         let start = START.get_or_init(Instant::now);
-        if start.elapsed() < std::time::Duration::from_secs(4) {
+        let delay = std::env::var("CUQUI_SCREENSHOT_DELAY")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(std::time::Duration::from_secs)
+            .unwrap_or(std::time::Duration::from_secs(4));
+        if start.elapsed() < delay {
             // Give the page time to load, then capture on a later frame.
             self.window.request_redraw();
             return;
@@ -599,6 +605,19 @@ impl servo::WebViewDelegate for AppState {
             log::Level::from(level),
             "{message}"
         );
+    }
+
+    fn notify_load_status_changed(&self, webview: WebView, status: servo::LoadStatus) {
+        if status != servo::LoadStatus::Complete || self.debug_js_done.get() {
+            return;
+        }
+        let Some(script) = std::env::var_os("CUQUI_DEBUG_JS") else {
+            return;
+        };
+        self.debug_js_done.set(true);
+        webview.evaluate_javascript(script.to_string_lossy().to_string(), |result| {
+            log::error!(target: "cuqui::debug", "CUQUI_DEBUG_JS => {result:?}");
+        });
     }
 }
 
@@ -701,6 +720,7 @@ impl ApplicationHandler<WakerEvent> for App {
                 prefs: RefCell::new(config.prefs),
                 prefs_path: config.prefs_path,
                 onboarding_pending: Cell::new(config.onboarding_pending),
+                debug_js_done: Cell::new(false),
                 cursor_position: Cell::default(),
                 modifiers: Cell::default(),
                 webview_rect: Cell::new(egui::Rect::ZERO),

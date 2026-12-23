@@ -10,6 +10,20 @@
 (() => {
   "use strict";
 
+  // Servo has no requestIdleCallback yet; a timeout is a safe stand-in.
+  if (typeof window.requestIdleCallback === "undefined") {
+    window.requestIdleCallback = (callback, options) =>
+      window.setTimeout(
+        () =>
+          callback({
+            didTimeout: false,
+            timeRemaining: () => 16,
+          }),
+        Math.min(50, (options && options.timeout) || 1),
+      );
+    window.cancelIdleCallback = (handle) => window.clearTimeout(handle);
+  }
+
   if (typeof window.IntersectionObserver !== "undefined") {
     return;
   }
