@@ -21,8 +21,8 @@ use cuqui_core::widgets::HomeLayout;
 use euclid::Scale;
 use servo::{
     Cursor, InputEvent, KeyboardEvent, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent,
-    Servo, ServoBuilder, WebView, WebViewBuilder, WheelDelta, WheelEvent, WheelMode,
-    WindowRenderingContext,
+    RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder, WheelDelta, WheelEvent,
+    WheelMode, WindowRenderingContext,
 };
 use spaces::{SpaceId, SpaceManager};
 use start_page::StartPageOptions;

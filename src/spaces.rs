@@ -6,6 +6,7 @@
 //! a future tab bar or multiple WebViews.
 
 /// Idle time after which background, unpinned tabs may be put to sleep.
+#[allow(dead_code)] // Used by the tests and the upcoming chrome layer.
 pub const DEFAULT_IDLE_SLEEP_MS: u64 = 5 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -18,6 +19,7 @@ pub enum SpaceId {
 impl SpaceId {
     pub const ALL: [Self; 3] = [Self::Personal, Self::Studio, Self::Roam];
 
+    #[allow(dead_code)] // Used by the upcoming chrome layer.
     pub fn label(self) -> &'static str {
         match self {
             Self::Personal => "Personal",
@@ -26,6 +28,7 @@ impl SpaceId {
         }
     }
 
+    #[allow(dead_code)] // Used by the upcoming chrome layer.
     pub fn id_str(self) -> &'static str {
         match self {
             Self::Personal => "personal",
@@ -34,6 +37,7 @@ impl SpaceId {
         }
     }
 
+    #[allow(dead_code)] // Used by the upcoming chrome layer.
     pub fn from_id_str(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "personal" => Some(Self::Personal),
@@ -99,6 +103,7 @@ impl SpaceManager {
         }
     }
 
+    #[allow(dead_code)] // Used by the upcoming chrome layer.
     pub fn active_space(&self) -> SpaceId {
         self.active_space
     }
@@ -107,6 +112,7 @@ impl SpaceManager {
         self.active_tab_id
     }
 
+    #[allow(dead_code)] // Used by the tests and the upcoming chrome layer.
     pub fn tabs(&self) -> &[Tab] {
         &self.tabs
     }
@@ -263,6 +269,7 @@ impl SpaceManager {
     }
 
     /// Toggles the pinned flag of `tab_id`; pinned tabs never sleep.
+    #[allow(dead_code)] // Used by the upcoming chrome layer.
     pub fn toggle_pin_tab(&mut self, tab_id: u64) -> bool {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == tab_id) else {
             return false;
@@ -299,6 +306,7 @@ impl SpaceManager {
 
     /// Puts inactive, unpinned tabs idle for `threshold_ms` to sleep and
     /// returns their ids. A threshold of 0 disables sleeping.
+    #[allow(dead_code)] // Used by the upcoming chrome layer.
     pub fn sleep_idle_tabs(&mut self, now_ms: u64, threshold_ms: u64) -> Vec<u64> {
         if threshold_ms == 0 {
             return Vec::new();

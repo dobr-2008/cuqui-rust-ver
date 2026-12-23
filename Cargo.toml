@@ -57,6 +57,7 @@ debug = 1       # limited debug info (full debuginfo for Servo is enormous)
 
 [profile.dev.package."*"]
 opt-level = 3   # every dependency (i.e. the Servo engine) fully optimized
+debug = false   # no debuginfo for dependencies: saves disk, link time and PDB size
 
 [profile.dev.build-override]
 opt-level = 3   # build scripts and proc macros

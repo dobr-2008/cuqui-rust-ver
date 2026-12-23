@@ -63,12 +63,12 @@ fn convert_named_key(named: WinitNamedKey) -> Option<NamedKey> {
         WinitNamedKey::Control => NamedKey::Control,
         WinitNamedKey::Fn => NamedKey::Fn,
         WinitNamedKey::FnLock => NamedKey::FnLock,
-        WinitNamedKey::Hyper => NamedKey::Hyper,
+        WinitNamedKey::Hyper => NamedKey::Meta,
         WinitNamedKey::Meta => NamedKey::Meta,
         WinitNamedKey::NumLock => NamedKey::NumLock,
         WinitNamedKey::ScrollLock => NamedKey::ScrollLock,
         WinitNamedKey::Shift => NamedKey::Shift,
-        WinitNamedKey::Super => NamedKey::Super,
+        WinitNamedKey::Super => NamedKey::Meta,
         WinitNamedKey::Symbol => NamedKey::Symbol,
         WinitNamedKey::SymbolLock => NamedKey::SymbolLock,
 
@@ -135,7 +135,7 @@ pub fn convert_code(code: WinitKeyCode) -> Code {
         // the resulting key code "Meta".
         WinitKeyCode::SuperLeft => Code::MetaLeft,
         WinitKeyCode::SuperRight => Code::MetaRight,
-        WinitKeyCode::Meta => Code::Super,
+        WinitKeyCode::Meta => Code::MetaLeft,
 
         // Writing keys.
         WinitKeyCode::Backquote => Code::Backquote,
