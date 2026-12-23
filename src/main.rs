@@ -24,8 +24,9 @@ use egui_glow::EguiGlow;
 use euclid::Scale;
 use servo::{
     Cursor, InputEvent, KeyboardEvent, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent,
-    OffscreenRenderingContext, RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder,
-    WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
+    OffscreenRenderingContext, RenderingContext, Servo, ServoBuilder, UserContentManager,
+    UserScript, WebView, WebViewBuilder, WheelDelta, WheelEvent, WheelMode,
+    WindowRenderingContext,
 };
 use spaces::{SpaceId, SpaceManager};
 use start_page::StartPageOptions;
@@ -646,6 +647,13 @@ impl ApplicationHandler<WakerEvent> for App {
                 .build();
             servo.setup_logging();
 
+            // Inject the compatibility shims (e.g. IntersectionObserver) into every page.
+            let user_content_manager = Rc::new(UserContentManager::new(&servo));
+            user_content_manager.add_script(Rc::new(UserScript::new(
+                include_str!("../assets/compat.js").to_string(),
+                None,
+            )));
+
             let egui = EguiGlow::new(
                 event_loop,
                 window_rendering_context.glow_gl_api(),
@@ -696,6 +704,7 @@ impl ApplicationHandler<WakerEvent> for App {
             let webview = WebViewBuilder::new(&app_state.servo, webview_context)
                 .url(config.initial_url)
                 .hidpi_scale_factor(Scale::new(app_state.window.scale_factor() as f32))
+                .user_content_manager(user_content_manager)
                 .delegate(app_state.clone())
                 .build();
 
