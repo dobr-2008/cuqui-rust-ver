@@ -48,6 +48,10 @@ use crate::input::{
     convert_modifiers, convert_mouse_button, convert_mouse_button_action,
 };
 
+// Lets Windows pick the discrete GPU (NVIDIA/AMD) instead of the integrated one.
+// Surfman asks for this to be declared at the root of the embedding crate.
+surfman::declare_surfman!();
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -1355,6 +1355,7 @@ dependencies = [
  "rustls",
  "servo",
  "servo-embedder-traits",
+ "surfman",
  "tracing",
  "url",
  "webrender_api",
