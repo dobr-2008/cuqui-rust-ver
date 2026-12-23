@@ -1,0 +1,10 @@
+[package]
+name = "cuqui-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88.0"
+description = "Shared Rust models for the cuqui browser shell"
+license = "MIT"
+repository = "https://github.com/dobr-2008/cuqui-rust-ver"
+
+[dependencies]

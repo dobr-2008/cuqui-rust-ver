@@ -38,7 +38,7 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 2.25rem;
+      gap: 1.5rem;
       padding: 3rem 1.5rem;
       background:
         radial-gradient(900px 480px at 50% -10%, var(--glow), transparent 70%),
@@ -46,14 +46,14 @@
       color: var(--fg);
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
     }
-    header { text-align: center; }
-    #clock {
+    #hero { width: min(640px, 100%); text-align: center; }
+    .widget-clock #clock {
       font-size: clamp(3rem, 8vw, 5rem);
       font-weight: 650;
       letter-spacing: -0.03em;
       line-height: 1;
     }
-    #greeting {
+    .widget-clock #greeting {
       margin-top: 0.5rem;
       color: var(--muted);
       font-size: 1.05rem;
@@ -90,23 +90,95 @@
       font-size: 0.85rem;
     }
     #hint[hidden] { display: block; visibility: hidden; }
-    nav {
+    .widgets {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.9rem;
+      width: min(640px, 100%);
+    }
+    .widget {
+      padding: 1rem 1.1rem;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      background: var(--card);
+      box-shadow: var(--shadow);
+    }
+    .widget h2 {
+      margin: 0 0 0.7rem;
+      color: var(--widget-accent, var(--accent));
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .tiles {
       display: flex;
       flex-wrap: wrap;
-      justify-content: center;
-      gap: 0.6rem;
+      gap: 0.5rem;
     }
-    nav a {
-      padding: 0.55rem 0.95rem;
+    .tiles a {
+      padding: 0.45rem 0.8rem;
       border: 1px solid var(--border);
       border-radius: 999px;
-      background: var(--card);
       color: var(--muted);
-      font-size: 0.85rem;
+      font-size: 0.82rem;
       text-decoration: none;
       transition: color 120ms ease, border-color 120ms ease;
     }
-    nav a:hover { color: var(--fg); border-color: var(--accent); }
+    .tiles a:hover { color: var(--fg); border-color: var(--accent); }
+    .widget textarea,
+    .widget input {
+      width: 100%;
+      padding: 0.6rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-size: 0.9rem;
+      outline: none;
+    }
+    .widget textarea:focus,
+    .widget input:focus { border-color: var(--accent); }
+    .widget textarea { resize: vertical; }
+    #typing-target {
+      margin: 0 0 0.6rem;
+      color: var(--muted);
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      font-size: 0.85rem;
+      line-height: 1.5;
+    }
+    #typing-score {
+      margin: 0.5rem 0 0;
+      color: var(--accent);
+      font-size: 0.8rem;
+      min-height: 1em;
+    }
+    #onboarding { width: min(640px, 100%); }
+    .onboarding {
+      padding: 1.1rem 1.3rem;
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      border-radius: 14px;
+      background: var(--card);
+      box-shadow: var(--shadow);
+    }
+    .onboarding h2 { margin: 0.2rem 0 0.5rem; font-size: 1.05rem; }
+    .onboarding p { margin: 0.35rem 0; color: var(--muted); font-size: 0.9rem; line-height: 1.55; }
+    .onboarding-kicker {
+      margin: 0 !important;
+      color: var(--accent) !important;
+      font-size: 0.72rem !important;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .onboarding-hint { opacity: 0.75; }
+    .onboarding code {
+      padding: 0.05rem 0.3rem;
+      border-radius: 5px;
+      background: var(--accent-glow);
+      color: var(--accent);
+    }
     footer {
       color: var(--muted);
       font-size: 0.78rem;
@@ -114,7 +186,7 @@
       line-height: 1.7;
       opacity: 0.85;
     }
-    kbd {
+    kbd, .onboarding kbd {
       padding: 0.1rem 0.35rem;
       border: 1px solid var(--border);
       border-radius: 5px;
@@ -123,12 +195,21 @@
       font-size: 0.75rem;
     }
   </style>
+  <style>
+    /* Theme overrides injected by cuqui */
+    :root {
+      /*__THEME_CSS__*/
+    }
+  </style>
 </head>
 <body>
-  <header>
-    <div id="clock">--:--</div>
-    <div id="greeting"></div>
+  <header id="hero">
+    <!--__HERO_WIDGETS__-->
   </header>
+
+  <section id="onboarding">
+    <!--__ONBOARDING__-->
+  </section>
 
   <main>
     <form id="search">
@@ -136,14 +217,9 @@
              placeholder="Search, type a URL, or use !bangs  (!yt, !gh, !w ...)" />
     </form>
     <div id="hint" hidden></div>
-    <nav>
-      <a href="https://github.com">GitHub</a>
-      <a href="https://news.ycombinator.com">Hacker News</a>
-      <a href="https://www.youtube.com">YouTube</a>
-      <a href="https://en.wikipedia.org">Wikipedia</a>
-      <a href="https://www.reddit.com">Reddit</a>
-      <a href="https://open.spotify.com">Spotify</a>
-    </nav>
+    <section class="widgets" id="widgets">
+      <!--__WIDGETS__-->
+    </section>
   </main>
 
   <footer>
@@ -153,7 +229,8 @@
     <kbd>Ctrl</kbd>+<kbd>W</kbd> close tab<br />
     <kbd>Ctrl</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> Spaces &nbsp;·&nbsp;
     <kbd>Ctrl</kbd>+<kbd>Tab</kbd> cycle tabs &nbsp;·&nbsp;
-    <kbd>Alt</kbd>+<kbd>Left</kbd>/<kbd>Right</kbd> back/forward
+    <kbd>Alt</kbd>+<kbd>Left</kbd>/<kbd>Right</kbd> back/forward &nbsp;·&nbsp;
+    <kbd>F6</kbd> theme
   </footer>
 
   <script>
@@ -223,9 +300,10 @@
     });
 
     function tick() {
+      const clock = document.getElementById("clock");
+      if (!clock) return;
       const now = new Date();
-      document.getElementById("clock").textContent =
-        now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      clock.textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       const hour = now.getHours();
       document.getElementById("greeting").textContent =
         hour < 5 ? "Still up?" :
@@ -234,6 +312,23 @@
     }
     tick();
     setInterval(tick, 15000);
+
+    const typingInput = document.getElementById("typing-input");
+    if (typingInput) {
+      const target = document.getElementById("typing-target").textContent;
+      const started = performance.now();
+      typingInput.addEventListener("input", () => {
+        const typed = typingInput.value;
+        if (!typed) { document.getElementById("typing-score").textContent = ""; return; }
+        const correct = [...typed].filter((character, index) => character === target[index]).length;
+        const accuracy = Math.round((correct / typed.length) * 100);
+        const minutes = (performance.now() - started) / 60000;
+        const words = typed.trim().split(/\s+/).filter(Boolean).length;
+        const wpm = minutes > 0 ? Math.round(words / minutes) : 0;
+        document.getElementById("typing-score").textContent = wpm + " wpm · " + accuracy + "% accuracy";
+        if (typed === target) typingInput.value = "";
+      });
+    }
 
     window.addEventListener("keydown", (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {

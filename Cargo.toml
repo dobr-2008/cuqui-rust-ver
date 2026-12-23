@@ -7,7 +7,14 @@ description = "cuqui but rust - a small browser shell built on the Servo web eng
 license = "MIT"
 repository = "https://github.com/dobr-2008/cuqui-rust-ver"
 
+[workspace]
+members = ["crates/cuqui-core"]
+resolver = "3"
+
 [dependencies]
+# Shared Rust models for cuqui features (themes, palette, widgets, ...).
+cuqui-core = { path = "crates/cuqui-core" }
+
 # The Servo web engine, published on crates.io (embedding API: Servo, WebView, ...).
 # We opt out of the default feature set only to drop the devtools server
 # (`default_tooling`); everything else mirrors Servo's defaults.

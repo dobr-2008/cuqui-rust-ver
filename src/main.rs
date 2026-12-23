@@ -10,9 +10,14 @@ mod start_page;
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use cuqui_core::onboarding::Onboarding;
+use cuqui_core::prefs::Prefs;
+use cuqui_core::theme::{self, Theme};
+use cuqui_core::widgets::HomeLayout;
 use euclid::Scale;
 use servo::{
     Cursor, InputEvent, KeyboardEvent, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent,
@@ -20,6 +25,7 @@ use servo::{
     WindowRenderingContext,
 };
 use spaces::{SpaceId, SpaceManager};
+use start_page::StartPageOptions;
 use tracing::warn;
 use url::Url;
 use webrender_api::units::DevicePoint;
@@ -46,21 +52,107 @@ fn now_ms() -> u64 {
         .unwrap_or_default()
 }
 
+fn prefs_path() -> PathBuf {
+    match std::env::var_os("APPDATA") {
+        Some(directory) => PathBuf::from(directory).join("cuqui").join("prefs.txt"),
+        None => PathBuf::from("cuqui-prefs.txt"),
+    }
+}
+
+fn load_prefs(path: &Path) -> Prefs {
+    std::fs::read_to_string(path)
+        .map(|text| Prefs::parse(&text))
+        .unwrap_or_default()
+}
+
+fn save_prefs(path: &Path, prefs: &Prefs) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, prefs.format());
+}
+
+struct Cli {
+    /// URL, search terms or `!bang` query (all positional words joined).
+    input: Option<String>,
+    theme: Option<String>,
+}
+
+fn parse_cli() -> Cli {
+    let mut theme = None;
+    let mut words = Vec::new();
+    let mut arguments = std::env::args().skip(1);
+
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--theme" => theme = arguments.next(),
+            other => words.push(other.to_string()),
+        }
+    }
+
+    Cli {
+        input: (!words.is_empty()).then(|| words.join(" ")),
+        theme,
+    }
+}
+
+/// Everything the shell needs before the event loop starts.
+#[derive(Clone)]
+struct ShellConfig {
+    home_url: Url,
+    initial_url: Url,
+    theme: Option<Theme>,
+    layout: HomeLayout,
+    prefs: Prefs,
+    prefs_path: PathBuf,
+    onboarding_pending: bool,
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("Failed to install crypto provider");
 
-    let home_url = start_page::start_page_url();
+    let cli = parse_cli();
+    let prefs_path = prefs_path();
+    let mut prefs = load_prefs(&prefs_path);
+
+    if let Some(id) = cli.theme.as_deref() {
+        if theme::find(id).is_some() {
+            prefs.set("theme.id", id);
+            save_prefs(&prefs_path, &prefs);
+        }
+    }
+    let theme = prefs.get("theme.id").and_then(theme::find);
+
+    let onboarding_pending = !prefs.get_bool("onboarding.completed").unwrap_or(false);
+    let onboarding = onboarding_pending.then(Onboarding::new);
+    let layout = HomeLayout::default();
+
+    let home_url = start_page::start_page_url(&StartPageOptions {
+        theme: theme.as_ref(),
+        onboarding: onboarding.as_ref(),
+        layout: &layout,
+    });
 
     // cuqui [url | search terms | !bang terms]
-    let url = match std::env::args().nth(1) {
-        Some(input) => bangs::resolve_input(&input),
+    let initial_url = match &cli.input {
+        Some(input) => bangs::resolve_input(input),
         None => home_url.clone(),
     };
 
+    let config = ShellConfig {
+        home_url,
+        initial_url,
+        theme,
+        layout,
+        prefs,
+        prefs_path,
+        onboarding_pending,
+    };
+
     let event_loop = EventLoop::with_user_event().build()?;
-    let mut app = App::new(&event_loop, url, home_url);
+    let mut app = App::new(&event_loop, config);
     Ok(event_loop.run_app(&mut app)?)
 }
 
@@ -77,8 +169,13 @@ struct AppState {
     servo: Servo,
     rendering_context: Rc<WindowRenderingContext>,
     webviews: RefCell<Vec<WebView>>,
-    home_url: Url,
+    home_url: RefCell<Url>,
+    theme: RefCell<Option<Theme>>,
+    layout: HomeLayout,
     tabs: RefCell<SpaceManager>,
+    prefs: RefCell<Prefs>,
+    prefs_path: PathBuf,
+    onboarding_pending: Cell<bool>,
     cursor_position: Cell<DevicePoint>,
     modifiers: Cell<ModifiersState>,
 }
@@ -132,7 +229,7 @@ impl AppState {
                     }
                     WinitKeyCode::KeyT => {
                         let mut tabs = self.tabs.borrow_mut();
-                        tabs.open_tab("Start Page", self.home_url.as_str(), now);
+                        tabs.open_tab("Start Page", self.home_url.borrow().to_string(), now);
                         load_active_tab(webview, &tabs);
                         return true;
                     }
@@ -152,7 +249,7 @@ impl AppState {
                         let space = SpaceId::from_index(index).expect("valid space index");
                         let mut tabs = self.tabs.borrow_mut();
                         if tabs.switch_space(space, now).is_none() {
-                            tabs.open_tab("Start Page", self.home_url.as_str(), now);
+                            tabs.open_tab("Start Page", self.home_url.borrow().to_string(), now);
                         }
                         load_active_tab(webview, &tabs);
                         return true;
@@ -179,7 +276,7 @@ impl AppState {
                     return true;
                 }
                 WinitKey::Named(WinitNamedKey::Home) => {
-                    webview.load(self.home_url.clone());
+                    webview.load(self.home_url.borrow().clone());
                     return true;
                 }
                 _ => {}
@@ -189,6 +286,10 @@ impl AppState {
         match &event.logical_key {
             WinitKey::Named(WinitNamedKey::F5) => {
                 webview.reload();
+                true
+            }
+            WinitKey::Named(WinitNamedKey::F6) => {
+                self.cycle_theme(webview);
                 true
             }
             WinitKey::Named(WinitNamedKey::BrowserBack) => {
@@ -204,11 +305,63 @@ impl AppState {
                 true
             }
             WinitKey::Named(WinitNamedKey::BrowserHome) => {
-                webview.load(self.home_url.clone());
+                webview.load(self.home_url.borrow().clone());
                 true
             }
             _ => false,
         }
+    }
+
+    /// Cycles through the built-in themes and reloads the start page with the
+    /// new colors. The choice is persisted in the preferences file.
+    fn cycle_theme(&self, webview: &WebView) {
+        let presets = theme::presets();
+        let next = {
+            let current = self.theme.borrow();
+            let index = current
+                .as_ref()
+                .and_then(|theme| presets.iter().position(|preset| preset.id == theme.id))
+                .map(|index| (index + 1) % presets.len())
+                .unwrap_or(0);
+            presets[index].clone()
+        };
+
+        if let Ok(mut prefs) = self.prefs.try_borrow_mut() {
+            prefs.set("theme.id", next.id.as_str());
+            save_prefs(&self.prefs_path, &prefs);
+        }
+        *self.theme.borrow_mut() = Some(next);
+        self.reload_start_page(webview);
+    }
+
+    fn reload_start_page(&self, webview: &WebView) {
+        let url = {
+            let theme = self.theme.borrow();
+            start_page::start_page_url(&StartPageOptions {
+                theme: theme.as_ref(),
+                onboarding: None,
+                layout: &self.layout,
+            })
+        };
+        *self.home_url.borrow_mut() = url.clone();
+        webview.load(url);
+    }
+
+    fn complete_onboarding(&self) {
+        self.onboarding_pending.set(false);
+        if let Ok(mut prefs) = self.prefs.try_borrow_mut() {
+            prefs.set_bool("onboarding.completed", true);
+            save_prefs(&self.prefs_path, &prefs);
+        }
+        let url = {
+            let theme = self.theme.borrow();
+            start_page::start_page_url(&StartPageOptions {
+                theme: theme.as_ref(),
+                onboarding: None,
+                layout: &self.layout,
+            })
+        };
+        *self.home_url.borrow_mut() = url;
     }
 }
 
@@ -218,18 +371,23 @@ impl servo::WebViewDelegate for AppState {
     }
 
     fn notify_url_changed(&self, _: WebView, url: Url) {
-        let mut tabs = self.tabs.borrow_mut();
-        let active = tabs.active_tab_id();
-        tabs.update_tab(active, None, Some(url.as_str()), now_ms());
+        if self.onboarding_pending.get() && url.scheme() != "data" {
+            self.complete_onboarding();
+        }
+        if let Ok(mut tabs) = self.tabs.try_borrow_mut() {
+            let active = tabs.active_tab_id();
+            tabs.update_tab(active, None, Some(url.as_str()), now_ms());
+        }
     }
 
     fn notify_page_title_changed(&self, _: WebView, title: Option<String>) {
         let title = title.unwrap_or_else(|| "cuqui".to_owned());
         self.window.set_title(&title);
 
-        let mut tabs = self.tabs.borrow_mut();
-        let active = tabs.active_tab_id();
-        tabs.update_tab(active, Some(&title), None, now_ms());
+        if let Ok(mut tabs) = self.tabs.try_borrow_mut() {
+            let active = tabs.active_tab_id();
+            tabs.update_tab(active, Some(&title), None, now_ms());
+        }
     }
 
     fn notify_cursor_changed(&self, _: WebView, cursor: Cursor) {
@@ -239,35 +397,24 @@ impl servo::WebViewDelegate for AppState {
 }
 
 enum App {
-    Initial {
-        waker: Waker,
-        url: Url,
-        home_url: Url,
-    },
+    Initial { waker: Waker, config: ShellConfig },
     Running(Rc<AppState>),
 }
 
 impl App {
-    fn new(event_loop: &EventLoop<WakerEvent>, url: Url, home_url: Url) -> Self {
+    fn new(event_loop: &EventLoop<WakerEvent>, config: ShellConfig) -> Self {
         Self::Initial {
             waker: Waker::new(event_loop),
-            url,
-            home_url,
+            config,
         }
     }
 }
 
 impl ApplicationHandler<WakerEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if let Self::Initial {
-            waker,
-            url,
-            home_url,
-        } = self
-        {
+        if let Self::Initial { waker, config } = self {
             let waker = waker.clone();
-            let url = url.clone();
-            let home_url = home_url.clone();
+            let config = config.clone();
 
             let display_handle = event_loop
                 .display_handle()
@@ -293,15 +440,19 @@ impl ApplicationHandler<WakerEvent> for App {
                 .build();
             servo.setup_logging();
 
-            let tabs = RefCell::new(SpaceManager::new(home_url.as_str(), now_ms()));
-
+            let start_url = config.home_url.as_str().to_string();
             let app_state = Rc::new(AppState {
                 window,
                 servo,
                 rendering_context,
                 webviews: Default::default(),
-                home_url,
-                tabs,
+                home_url: RefCell::new(config.home_url),
+                theme: RefCell::new(config.theme),
+                layout: config.layout,
+                tabs: RefCell::new(SpaceManager::new(start_url, now_ms())),
+                prefs: RefCell::new(config.prefs),
+                prefs_path: config.prefs_path,
+                onboarding_pending: Cell::new(config.onboarding_pending),
                 cursor_position: Cell::default(),
                 modifiers: Cell::default(),
             });
@@ -309,7 +460,7 @@ impl ApplicationHandler<WakerEvent> for App {
             // Make a new WebView and assign the `AppState` as the delegate.
             let webview =
                 WebViewBuilder::new(&app_state.servo, app_state.rendering_context.clone())
-                    .url(url)
+                    .url(config.initial_url)
                     .hidpi_scale_factor(Scale::new(app_state.window.scale_factor() as f32))
                     .delegate(app_state.clone())
                     .build();
