@@ -3,11 +3,15 @@
 //! Adapted from Servo's official embedding example `winit_minimal`:
 //! <https://github.com/servo/servo/blob/main/components/servo/examples/winit_minimal.rs>
 
+mod bangs;
 mod input;
+mod spaces;
+mod start_page;
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::rc::Rc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use euclid::Scale;
 use servo::{
@@ -15,6 +19,7 @@ use servo::{
     Servo, ServoBuilder, WebView, WebViewBuilder, WheelDelta, WheelEvent, WheelMode,
     WindowRenderingContext,
 };
+use spaces::{SpaceId, SpaceManager};
 use tracing::warn;
 use url::Url;
 use webrender_api::units::DevicePoint;
@@ -22,7 +27,10 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, Ime, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey as WinitNamedKey, PhysicalKey};
+use winit::keyboard::{
+    Key as WinitKey, KeyCode as WinitKeyCode, ModifiersState, NamedKey as WinitNamedKey,
+    PhysicalKey,
+};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::Window;
 
@@ -31,22 +39,37 @@ use crate::input::{
     convert_modifiers, convert_mouse_button, convert_mouse_button_action,
 };
 
-const DEFAULT_URL: &str = "https://servo.org";
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or_default()
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("Failed to install crypto provider");
 
-    // cuqui [url]
+    let home_url = start_page::start_page_url();
+
+    // cuqui [url | search terms | !bang terms]
     let url = match std::env::args().nth(1) {
-        Some(argument) => Url::parse(&argument)?,
-        None => Url::parse(DEFAULT_URL).expect("Default URL is valid"),
+        Some(input) => bangs::resolve_input(&input),
+        None => home_url.clone(),
     };
 
     let event_loop = EventLoop::with_user_event().build()?;
-    let mut app = App::new(&event_loop, url);
+    let mut app = App::new(&event_loop, url, home_url);
     Ok(event_loop.run_app(&mut app)?)
+}
+
+fn load_active_tab(webview: &WebView, tabs: &SpaceManager) {
+    if let Some(tab) = tabs.active_tab() {
+        if let Ok(url) = Url::parse(&tab.url) {
+            webview.load(url);
+        }
+    }
 }
 
 struct AppState {
@@ -55,6 +78,7 @@ struct AppState {
     rendering_context: Rc<WindowRenderingContext>,
     webviews: RefCell<Vec<WebView>>,
     home_url: Url,
+    tabs: RefCell<SpaceManager>,
     cursor_position: Cell<DevicePoint>,
     modifiers: Cell<ModifiersState>,
 }
@@ -65,50 +89,9 @@ impl AppState {
         let Some(webview) = webviews.last() else {
             return;
         };
-        let modifiers = self.modifiers.get();
 
-        // Browser-level shortcuts, only forwarded to the page when we don't
-        // handle them ourselves.
-        if event.state == ElementState::Pressed && !event.repeat {
-            match &event.logical_key {
-                WinitKey::Named(WinitNamedKey::ArrowLeft) if modifiers.alt_key() => {
-                    let _ = webview.go_back(1);
-                    return;
-                }
-                WinitKey::Named(WinitNamedKey::ArrowRight) if modifiers.alt_key() => {
-                    let _ = webview.go_forward(1);
-                    return;
-                }
-                WinitKey::Named(WinitNamedKey::Home) if modifiers.alt_key() => {
-                    webview.load(self.home_url.clone());
-                    return;
-                }
-                WinitKey::Named(WinitNamedKey::F5) => {
-                    webview.reload();
-                    return;
-                }
-                WinitKey::Named(WinitNamedKey::BrowserBack) => {
-                    let _ = webview.go_back(1);
-                    return;
-                }
-                WinitKey::Named(WinitNamedKey::BrowserForward) => {
-                    let _ = webview.go_forward(1);
-                    return;
-                }
-                WinitKey::Named(WinitNamedKey::BrowserRefresh) => {
-                    webview.reload();
-                    return;
-                }
-                WinitKey::Named(WinitNamedKey::BrowserHome) => {
-                    webview.load(self.home_url.clone());
-                    return;
-                }
-                WinitKey::Character(text) if text.as_str() == "r" && modifiers.control_key() => {
-                    webview.reload();
-                    return;
-                }
-                _ => {}
-            }
+        if self.handle_shortcut(webview, event) {
+            return;
         }
 
         let Some(key) = convert_key(event.logical_key.clone()) else {
@@ -124,11 +107,108 @@ impl AppState {
             key,
             code,
             convert_location(event.location),
-            convert_modifiers(modifiers),
+            convert_modifiers(self.modifiers.get()),
             event.repeat,
             false,
         );
         webview.notify_input_event(InputEvent::Keyboard(keyboard_event));
+    }
+
+    /// Handles browser-level shortcuts. Returns `true` when the event was
+    /// consumed and should not be forwarded to the page.
+    fn handle_shortcut(&self, webview: &WebView, event: &winit::event::KeyEvent) -> bool {
+        if event.state != ElementState::Pressed || event.repeat {
+            return false;
+        }
+        let modifiers = self.modifiers.get();
+        let now = now_ms();
+
+        if modifiers.control_key() && !modifiers.alt_key() {
+            if let PhysicalKey::Code(code) = event.physical_key {
+                match code {
+                    WinitKeyCode::KeyR => {
+                        webview.reload();
+                        return true;
+                    }
+                    WinitKeyCode::KeyT => {
+                        let mut tabs = self.tabs.borrow_mut();
+                        tabs.open_tab("Start Page", self.home_url.as_str(), now);
+                        load_active_tab(webview, &tabs);
+                        return true;
+                    }
+                    WinitKeyCode::KeyW => {
+                        let mut tabs = self.tabs.borrow_mut();
+                        let active = tabs.active_tab_id();
+                        tabs.close_tab(active, now);
+                        load_active_tab(webview, &tabs);
+                        return true;
+                    }
+                    WinitKeyCode::Digit1 | WinitKeyCode::Digit2 | WinitKeyCode::Digit3 => {
+                        let index = match code {
+                            WinitKeyCode::Digit1 => 0,
+                            WinitKeyCode::Digit2 => 1,
+                            _ => 2,
+                        };
+                        let space = SpaceId::from_index(index).expect("valid space index");
+                        let mut tabs = self.tabs.borrow_mut();
+                        if tabs.switch_space(space, now).is_none() {
+                            tabs.open_tab("Start Page", self.home_url.as_str(), now);
+                        }
+                        load_active_tab(webview, &tabs);
+                        return true;
+                    }
+                    WinitKeyCode::Tab => {
+                        let mut tabs = self.tabs.borrow_mut();
+                        tabs.cycle_tab(!modifiers.shift_key(), now);
+                        load_active_tab(webview, &tabs);
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if modifiers.alt_key() {
+            match &event.logical_key {
+                WinitKey::Named(WinitNamedKey::ArrowLeft) => {
+                    let _ = webview.go_back(1);
+                    return true;
+                }
+                WinitKey::Named(WinitNamedKey::ArrowRight) => {
+                    let _ = webview.go_forward(1);
+                    return true;
+                }
+                WinitKey::Named(WinitNamedKey::Home) => {
+                    webview.load(self.home_url.clone());
+                    return true;
+                }
+                _ => {}
+            }
+        }
+
+        match &event.logical_key {
+            WinitKey::Named(WinitNamedKey::F5) => {
+                webview.reload();
+                true
+            }
+            WinitKey::Named(WinitNamedKey::BrowserBack) => {
+                let _ = webview.go_back(1);
+                true
+            }
+            WinitKey::Named(WinitNamedKey::BrowserForward) => {
+                let _ = webview.go_forward(1);
+                true
+            }
+            WinitKey::Named(WinitNamedKey::BrowserRefresh) => {
+                webview.reload();
+                true
+            }
+            WinitKey::Named(WinitNamedKey::BrowserHome) => {
+                webview.load(self.home_url.clone());
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -137,8 +217,19 @@ impl servo::WebViewDelegate for AppState {
         self.window.request_redraw();
     }
 
+    fn notify_url_changed(&self, _: WebView, url: Url) {
+        let mut tabs = self.tabs.borrow_mut();
+        let active = tabs.active_tab_id();
+        tabs.update_tab(active, None, Some(url.as_str()), now_ms());
+    }
+
     fn notify_page_title_changed(&self, _: WebView, title: Option<String>) {
-        self.window.set_title(title.as_deref().unwrap_or("cuqui"));
+        let title = title.unwrap_or_else(|| "cuqui".to_owned());
+        self.window.set_title(&title);
+
+        let mut tabs = self.tabs.borrow_mut();
+        let active = tabs.active_tab_id();
+        tabs.update_tab(active, Some(&title), None, now_ms());
     }
 
     fn notify_cursor_changed(&self, _: WebView, cursor: Cursor) {
@@ -148,24 +239,35 @@ impl servo::WebViewDelegate for AppState {
 }
 
 enum App {
-    Initial { waker: Waker, url: Url },
+    Initial {
+        waker: Waker,
+        url: Url,
+        home_url: Url,
+    },
     Running(Rc<AppState>),
 }
 
 impl App {
-    fn new(event_loop: &EventLoop<WakerEvent>, url: Url) -> Self {
+    fn new(event_loop: &EventLoop<WakerEvent>, url: Url, home_url: Url) -> Self {
         Self::Initial {
             waker: Waker::new(event_loop),
             url,
+            home_url,
         }
     }
 }
 
 impl ApplicationHandler<WakerEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if let Self::Initial { waker, url } = self {
+        if let Self::Initial {
+            waker,
+            url,
+            home_url,
+        } = self
+        {
             let waker = waker.clone();
             let url = url.clone();
+            let home_url = home_url.clone();
 
             let display_handle = event_loop
                 .display_handle()
@@ -191,12 +293,15 @@ impl ApplicationHandler<WakerEvent> for App {
                 .build();
             servo.setup_logging();
 
+            let tabs = RefCell::new(SpaceManager::new(home_url.as_str(), now_ms()));
+
             let app_state = Rc::new(AppState {
                 window,
                 servo,
                 rendering_context,
                 webviews: Default::default(),
-                home_url: url.clone(),
+                home_url,
+                tabs,
                 cursor_position: Cell::default(),
                 modifiers: Cell::default(),
             });

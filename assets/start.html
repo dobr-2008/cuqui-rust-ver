@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>cuqui</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f7f5f2;
+      --glow: rgba(138, 123, 216, 0.16);
+      --fg: #2b2833;
+      --muted: #837d8d;
+      --card: rgba(255, 255, 255, 0.7);
+      --border: rgba(43, 40, 51, 0.09);
+      --accent: #7f6fd0;
+      --accent-glow: rgba(127, 111, 208, 0.18);
+      --shadow: 0 18px 60px rgba(43, 40, 51, 0.10);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #131117;
+        --glow: rgba(132, 116, 231, 0.20);
+        --fg: #ece9f2;
+        --muted: #9791a4;
+        --card: rgba(255, 255, 255, 0.05);
+        --border: rgba(236, 233, 242, 0.09);
+        --accent: #ab9cf5;
+        --accent-glow: rgba(171, 156, 245, 0.20);
+        --shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2.25rem;
+      padding: 3rem 1.5rem;
+      background:
+        radial-gradient(900px 480px at 50% -10%, var(--glow), transparent 70%),
+        var(--bg);
+      color: var(--fg);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    header { text-align: center; }
+    #clock {
+      font-size: clamp(3rem, 8vw, 5rem);
+      font-weight: 650;
+      letter-spacing: -0.03em;
+      line-height: 1;
+    }
+    #greeting {
+      margin-top: 0.5rem;
+      color: var(--muted);
+      font-size: 1.05rem;
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+      width: min(640px, 100%);
+    }
+    form { width: 100%; }
+    #q {
+      width: 100%;
+      padding: 1.05rem 1.35rem;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      outline: none;
+      background: var(--card);
+      color: inherit;
+      font: inherit;
+      font-size: 1.1rem;
+      box-shadow: var(--shadow);
+      transition: border-color 120ms ease, box-shadow 120ms ease;
+    }
+    #q:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 4px var(--accent-glow), var(--shadow);
+    }
+    #q::placeholder { color: var(--muted); }
+    #hint {
+      min-height: 1.2em;
+      color: var(--accent);
+      font-size: 0.85rem;
+    }
+    #hint[hidden] { display: block; visibility: hidden; }
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.6rem;
+    }
+    nav a {
+      padding: 0.55rem 0.95rem;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--card);
+      color: var(--muted);
+      font-size: 0.85rem;
+      text-decoration: none;
+      transition: color 120ms ease, border-color 120ms ease;
+    }
+    nav a:hover { color: var(--fg); border-color: var(--accent); }
+    footer {
+      color: var(--muted);
+      font-size: 0.78rem;
+      text-align: center;
+      line-height: 1.7;
+      opacity: 0.85;
+    }
+    kbd {
+      padding: 0.1rem 0.35rem;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--card);
+      font-family: inherit;
+      font-size: 0.75rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div id="clock">--:--</div>
+    <div id="greeting"></div>
+  </header>
+
+  <main>
+    <form id="search">
+      <input id="q" autofocus spellcheck="false"
+             placeholder="Search, type a URL, or use !bangs  (!yt, !gh, !w ...)" />
+    </form>
+    <div id="hint" hidden></div>
+    <nav>
+      <a href="https://github.com">GitHub</a>
+      <a href="https://news.ycombinator.com">Hacker News</a>
+      <a href="https://www.youtube.com">YouTube</a>
+      <a href="https://en.wikipedia.org">Wikipedia</a>
+      <a href="https://www.reddit.com">Reddit</a>
+      <a href="https://open.spotify.com">Spotify</a>
+    </nav>
+  </main>
+
+  <footer>
+    <kbd>Ctrl</kbd>+<kbd>K</kbd> search &nbsp;·&nbsp;
+    <kbd>Tab</kbd> complete bang &nbsp;·&nbsp;
+    <kbd>Ctrl</kbd>+<kbd>T</kbd> new tab &nbsp;·&nbsp;
+    <kbd>Ctrl</kbd>+<kbd>W</kbd> close tab<br />
+    <kbd>Ctrl</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> Spaces &nbsp;·&nbsp;
+    <kbd>Ctrl</kbd>+<kbd>Tab</kbd> cycle tabs &nbsp;·&nbsp;
+    <kbd>Alt</kbd>+<kbd>Left</kbd>/<kbd>Right</kbd> back/forward
+  </footer>
+
+  <script>
+    const BANGS = /*__BANGS__*/;
+    const DEFAULT_BANG = "__DEFAULT_BANG__";
+
+    const search = document.getElementById("search");
+    const field = document.getElementById("q");
+    const hint = document.getElementById("hint");
+
+    function matchBang(value) {
+      const match = /^\s*!([^\s]*)(?:\s+([\s\S]*))?$/.exec(value);
+      if (!match) return null;
+      const typed = (match[1] || "").toLowerCase();
+      const terms = (match[2] || "").trim();
+
+      let tag = typed;
+      if (!typed) {
+        tag = DEFAULT_BANG;
+      } else if (!(tag in BANGS)) {
+        tag = "";
+        for (const candidate of Object.keys(BANGS)) {
+          if (candidate.startsWith(typed) && (!tag || candidate.length < tag.length)) {
+            tag = candidate;
+            if (tag.length === typed.length + 1) break;
+          }
+        }
+      }
+      if (!tag || !BANGS[tag]) return null;
+
+      const [name, template] = BANGS[tag];
+      return { tag, name, url: template.replaceAll("{searchTerms}", encodeURIComponent(terms)) };
+    }
+
+    function refresh() {
+      const bang = matchBang(field.value);
+      hint.hidden = !bang;
+      if (bang) hint.textContent = "!" + bang.tag + " · " + bang.name;
+    }
+
+    function go(value) {
+      value = value.trim();
+      if (!value) return;
+
+      const bang = matchBang(value);
+      if (bang) { location.href = bang.url; return; }
+      if (/^[a-z][a-z0-9+.-]*:/i.test(value)) { location.href = value; return; }
+      if (!/\s/.test(value) && value.includes(".")) { location.href = "https://" + value; return; }
+
+      const template = BANGS[DEFAULT_BANG][1];
+      location.href = template.replaceAll("{searchTerms}", encodeURIComponent(value));
+    }
+
+    field.addEventListener("input", refresh);
+    field.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const bang = matchBang(field.value);
+      if (!bang || field.value.includes(" ")) return;
+      event.preventDefault();
+      field.value = "!" + bang.tag + " ";
+      field.setSelectionRange(field.value.length, field.value.length);
+      refresh();
+    });
+    search.addEventListener("submit", (event) => {
+      event.preventDefault();
+      go(field.value);
+    });
+
+    function tick() {
+      const now = new Date();
+      document.getElementById("clock").textContent =
+        now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const hour = now.getHours();
+      document.getElementById("greeting").textContent =
+        hour < 5 ? "Still up?" :
+        hour < 12 ? "Good morning" :
+        hour < 18 ? "Good afternoon" : "Good evening";
+    }
+    tick();
+    setInterval(tick, 15000);
+
+    window.addEventListener("keydown", (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        field.focus();
+        field.select();
+      }
+    });
+  </script>
+</body>
+</html>

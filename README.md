@@ -2,9 +2,10 @@
 
 **cuqui but rust** - a small browser shell built on the [Servo](https://servo.org) web engine.
 
-This is a Rust rewrite of cuqui that embeds Servo through its Rust embedding API
-([`servo`](https://crates.io/crates/servo) 0.9.0) and opens a native window with
-[`winit`](https://crates.io/crates/winit). The entry point is adapted from Servo's official
+This is a Rust rewrite of [cuqui](https://github.com/TheDerpyMit/cuqui) that embeds Servo
+through its Rust embedding API ([`servo`](https://crates.io/crates/servo) 0.9.0) and opens a
+native window with [`winit`](https://crates.io/crates/winit). The window/event-loop entry point
+is adapted from Servo's official
 [`winit_minimal`](https://github.com/servo/servo/blob/main/components/servo/examples/winit_minimal.rs)
 example.
 
@@ -12,10 +13,15 @@ example.
 
 ```
 .
-├── Cargo.toml         # cuqui binary crate, depends on servo 0.9.0
-├── src/main.rs        # window + WebView + event loop wiring
-├── rust-toolchain.toml # pinned Rust toolchain (matches Servo 0.9.0)
-└── servo-v0.9.0/      # prebuilt Servo browser (servoshell), NOT tracked by git
+├── Cargo.toml           # cuqui binary crate, depends on servo 0.9.0
+├── assets/start.html    # bundled start page (search, bangs, clock, quick links)
+├── src/main.rs          # window + WebView + event loop wiring
+├── src/input.rs         # winit -> Servo input conversions
+├── src/bangs.rs         # !bang search catalogue and smart input handling
+├── src/spaces.rs        # Spaces (Personal/Studio/Roam) and tab model
+├── src/start_page.rs    # embeds the start page as a data: URL
+├── rust-toolchain.toml  # pinned Rust toolchain (matches Servo 0.9.0)
+└── servo-v0.9.0/        # prebuilt Servo browser (servoshell), NOT tracked by git
 ```
 
 `servo-v0.9.0/` is the official Windows release of Servo (servoshell.exe plus its DLLs and
@@ -33,9 +39,12 @@ because of its size.
 
 ```sh
 cargo run --release -- https://example.com
+cargo run --release -- rust web engine      # searches the web
+cargo run --release -- "!yt lofi beats"     # searches YouTube
 ```
 
-Without a URL argument it opens `https://servo.org`.
+With no argument, cuqui opens its bundled start page. The start page also accepts URLs,
+plain searches and bangs, and `Tab` completes a bang (`!y` -> `!yt `).
 
 The build compiles the Servo engine from crates.io sources. Expect the first
 `cargo build` to take a very long time.
@@ -48,6 +57,9 @@ The build compiles the Servo engine from crates.io sources. Expect the first
 - IME commit events
 - Window focus, resize, HiDPI scale changes, page-driven cursor changes
 - Page title reflected in the window title
+- Smart input: URLs, bare domains, plain searches and `!bangs`
+- Bundled start page (clock, search bar with bang hints, quick links)
+- Spaces (Personal / Studio / Roam) with per-Space tab sessions
 
 ### Browser shortcuts
 
@@ -57,8 +69,15 @@ The build compiles the Servo engine from crates.io sources. Expect the first
 | `Alt+Right` / mouse forward button | Forward |
 | `F5` / `Ctrl+R` | Reload |
 | `Alt+Home` | Go to the start page |
+| `Ctrl+T` | New tab (start page) |
+| `Ctrl+W` | Close tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Switch Space |
+| `Ctrl+K` (start page) | Focus the search box |
 
 ## Notes
 
+- cuqui currently renders a single WebView; tabs are remembered sessions that load when
+  activated, ready for a future tab bar or split view.
 - Servo's own repo has a strict "No AI" contribution policy; this project is independent and
   does not submit AI-generated code upstream.
