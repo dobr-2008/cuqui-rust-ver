@@ -27,6 +27,7 @@ example.
 │       ├── prefs.rs        # key=value preferences store
 │       └── json.rs         # minimal JSON for theme import/export
 ├── src/main.rs             # window + WebView + event loop wiring
+├── src/chrome.rs           # egui chrome: tab strip, toolbar, palette, settings
 ├── src/input.rs            # winit -> Servo input conversions
 ├── src/bangs.rs            # !bang search catalogue and smart input handling
 ├── src/spaces.rs           # Spaces (Personal/Studio/Roam) and tab sessions
@@ -43,17 +44,17 @@ because of its size.
 
 | Feature | Status |
 | --- | --- |
-| **Themes / Theme Studio** | Full model in `cuqui-core` (presets, draft editing, apply/reset, JSON export/import). Live start-page theming with `--theme <id>` or `F6`; the choice is persisted. |
-| **Widgets** | `HomeLayout` grid with Clock, Quick links, Notes and Typing test widgets, rendered into the start page by Rust. |
+| **Themes / Theme Studio** | Model in `cuqui-core` (presets, draft editing, apply/reset, JSON export/import) plus a full Studio UI in Settings → Appearance. `--theme <id>` or `F6` cycles themes; the choice is persisted. |
+| **Widgets** | `HomeLayout` grid with Clock, Quick links, Notes and Typing test widgets rendered into the start page by Rust; toggled in Settings → Widgets. |
 | **Onboarding** | First-run welcome card driven by a Rust state machine; finishes on the first navigation and is remembered in the prefs file. |
-| **Tab bar / Spaces** | Space/tab session model wired to keyboard shortcuts (`Ctrl+T/W/Tab/1-3`). A visual tab bar needs a chrome layer. |
-| **Quick-search palette** | Ranking engine for actions, tabs, history and websites in `cuqui-core`; palette UI pending. |
-| **Keyboard sounds** | Sound pack catalogue + settings + `SoundPlayer` trait; audio backend pending. |
-| **Browser effects** | Per-effect settings model; playback pending with the audio backend. |
-| **Split view** | Layout model (orientation, ratio, active pane). Rendering two live pages side by side is not supported by the current WebView API - it needs two windows or upstream support. |
+| **Tab bar / Spaces** | Visible egui tab strip with Spaces (Personal / Studio / Roam), per-tab close buttons and `Ctrl+T/W/Tab/1-3` shortcuts. |
+| **Quick-search palette** | Ranking engine in `cuqui-core` plus a working palette window (`Ctrl+K`) over actions, tabs and history. |
+| **Keyboard sounds** | Sound pack catalogue + settings + `SoundPlayer` trait, configured in Settings → Sounds; audio backend pending. |
+| **Browser effects** | Per-effect settings in Settings → Effects; playback pending with the audio backend. |
+| **Split view** | Layout model (orientation, ratio, active pane) persisted by Settings → Split view. Rendering two live pages side by side still needs a second WebView surface. |
 
-The native chrome (tab bar, palette window, settings UI) is the next milestone; it will be an
-egui layer on top of the Servo rendering context, mirroring how servoshell builds its own UI.
+The page is rendered by Servo into an offscreen rendering context and composited under the
+egui chrome by a paint callback - the same architecture servoshell uses for its own UI.
 
 ## Requirements
 
@@ -95,6 +96,8 @@ cargo test -p cuqui-core
 - Bundled start page: clock, search with bang hints, quick links, notes, typing test
 - Themes via `--theme <id>` / `F6`, persisted in `%APPDATA%\cuqui\prefs.txt`
 - Spaces (Personal / Studio / Roam) with per-Space tab sessions
+- egui browser chrome: tab strip, address bar with navigation buttons, quick-search
+  palette (`Ctrl+K`) and a settings window (themes, widgets, sounds, effects, split view)
 
 ### Themes
 
@@ -113,11 +116,15 @@ Built-in presets: `cuqui`, `midnight`, `sakura`, `forest`, `ocean`, `mono`.
 | `Ctrl+W` | Close tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Switch Space |
-| `Ctrl+K` (start page) | Focus the search box |
+| `Ctrl+K` | Toggle the quick-search palette |
+| `Ctrl+L` | Focus the address bar |
+| `Ctrl+K` (start page, when unfocused) | Focus the page search box |
 
 ## Notes
 
-- cuqui currently renders a single WebView; tabs are remembered sessions that load when
-  activated, ready for a future tab bar or split view.
+- cuqui renders a single WebView; tabs are remembered sessions that load when activated.
+  Split view is modeled but not rendered yet.
+- Debug aids: `CUQUI_SCREENSHOT=<path>` writes the composed frame to a PNG and exits,
+  `CUQUI_DEBUG_UI=settings|palette` opens that window on startup.
 - Servo's own repo has a strict "No AI" contribution policy; this project is independent and
   does not submit AI-generated code upstream.

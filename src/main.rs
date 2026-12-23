@@ -1,9 +1,10 @@
 //! cuqui - a tiny browser shell built on the Servo web engine.
 //!
-//! Adapted from Servo's official embedding example `winit_minimal`:
-//! <https://github.com/servo/servo/blob/main/components/servo/examples/winit_minimal.rs>
+//! The page is rendered by Servo into an offscreen context; the browser chrome
+//! (tab strip, toolbar, palette, settings) is drawn with egui on top.
 
 mod bangs;
+mod chrome;
 mod input;
 mod spaces;
 mod start_page;
@@ -14,15 +15,17 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use chrome::{ChromeCommand, ChromeContext, ChromeUi};
 use cuqui_core::onboarding::Onboarding;
 use cuqui_core::prefs::Prefs;
 use cuqui_core::theme::{self, Theme};
 use cuqui_core::widgets::HomeLayout;
+use egui_glow::EguiGlow;
 use euclid::Scale;
 use servo::{
     Cursor, InputEvent, KeyboardEvent, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent,
-    RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder, WheelDelta, WheelEvent,
-    WheelMode, WindowRenderingContext,
+    OffscreenRenderingContext, RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder,
+    WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
 use spaces::{SpaceId, SpaceManager};
 use start_page::StartPageOptions;
@@ -167,29 +170,43 @@ fn load_active_tab(webview: &WebView, tabs: &SpaceManager) {
 struct AppState {
     window: Window,
     servo: Servo,
-    rendering_context: Rc<WindowRenderingContext>,
+    window_rendering_context: Rc<WindowRenderingContext>,
+    webview_context: Rc<OffscreenRenderingContext>,
+    egui: RefCell<EguiGlow>,
+    chrome: RefCell<ChromeUi>,
     webviews: RefCell<Vec<WebView>>,
     home_url: RefCell<Url>,
-    theme: RefCell<Option<Theme>>,
-    layout: HomeLayout,
     tabs: RefCell<SpaceManager>,
     prefs: RefCell<Prefs>,
     prefs_path: PathBuf,
     onboarding_pending: Cell<bool>,
     cursor_position: Cell<DevicePoint>,
     modifiers: Cell<ModifiersState>,
+    webview_rect: Cell<egui::Rect>,
+    last_webview_size: Cell<(u32, u32)>,
 }
 
 impl AppState {
-    fn handle_keyboard_input(&self, event: &winit::event::KeyEvent) {
+    /// Converts a window position (physical pixels) into WebView-local pixels.
+    fn to_webview_point(&self, position: DevicePoint) -> Option<DevicePoint> {
+        let rect = self.webview_rect.get();
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return None;
+        }
+        let scale = self.window.scale_factor() as f32;
+        let x = position.x - rect.min.x * scale;
+        let y = position.y - rect.min.y * scale;
+        if x < 0.0 || y < 0.0 || x > rect.width() * scale || y > rect.height() * scale {
+            return None;
+        }
+        Some(DevicePoint::new(x, y))
+    }
+
+    fn forward_keyboard(&self, event: &winit::event::KeyEvent) {
         let webviews = self.webviews.borrow();
         let Some(webview) = webviews.last() else {
             return;
         };
-
-        if self.handle_shortcut(webview, event) {
-            return;
-        }
 
         let Some(key) = convert_key(event.logical_key.clone()) else {
             return;
@@ -213,16 +230,30 @@ impl AppState {
 
     /// Handles browser-level shortcuts. Returns `true` when the event was
     /// consumed and should not be forwarded to the page.
-    fn handle_shortcut(&self, webview: &WebView, event: &winit::event::KeyEvent) -> bool {
+    fn handle_shortcut(&self, event: &winit::event::KeyEvent) -> bool {
         if event.state != ElementState::Pressed || event.repeat {
             return false;
         }
+        let webviews = self.webviews.borrow();
+        let Some(webview) = webviews.last() else {
+            return false;
+        };
         let modifiers = self.modifiers.get();
         let now = now_ms();
 
         if modifiers.control_key() && !modifiers.alt_key() {
             if let PhysicalKey::Code(code) = event.physical_key {
                 match code {
+                    WinitKeyCode::KeyK => {
+                        self.chrome.borrow_mut().toggle_palette();
+                        self.window.request_redraw();
+                        return true;
+                    }
+                    WinitKeyCode::KeyL => {
+                        self.chrome.borrow_mut().focus_location = true;
+                        self.window.request_redraw();
+                        return true;
+                    }
                     WinitKeyCode::KeyR => {
                         webview.reload();
                         return true;
@@ -312,39 +343,70 @@ impl AppState {
         }
     }
 
-    /// Cycles through the built-in themes and reloads the start page with the
-    /// new colors. The choice is persisted in the preferences file.
+    fn build_start_page(&self, onboarding: Option<&Onboarding>) -> Url {
+        let chrome = self.chrome.borrow();
+        start_page::start_page_url(&StartPageOptions {
+            theme: chrome.theme.as_ref(),
+            onboarding,
+            layout: &chrome.layout,
+        })
+    }
+
+    /// Cycles through the built-in themes, persists the choice and applies it.
     fn cycle_theme(&self, webview: &WebView) {
         let presets = theme::presets();
         let next = {
-            let current = self.theme.borrow();
-            let index = current
+            let chrome = self.chrome.borrow();
+            let index = chrome
+                .theme
                 .as_ref()
                 .and_then(|theme| presets.iter().position(|preset| preset.id == theme.id))
                 .map(|index| (index + 1) % presets.len())
                 .unwrap_or(0);
             presets[index].clone()
         };
-
-        if let Ok(mut prefs) = self.prefs.try_borrow_mut() {
-            prefs.set("theme.id", next.id.as_str());
-            save_prefs(&self.prefs_path, &prefs);
-        }
-        *self.theme.borrow_mut() = Some(next);
-        self.reload_start_page(webview);
+        self.chrome.borrow_mut().theme = Some(next);
+        self.apply_theme(webview);
     }
 
-    fn reload_start_page(&self, webview: &WebView) {
-        let url = {
-            let theme = self.theme.borrow();
-            start_page::start_page_url(&StartPageOptions {
-                theme: theme.as_ref(),
-                onboarding: None,
-                layout: &self.layout,
-            })
-        };
+    fn apply_theme(&self, webview: &WebView) {
+        let theme = self.chrome.borrow().theme.clone();
+
+        if let Ok(egui) = self.egui.try_borrow_mut() {
+            match &theme {
+                Some(theme) => {
+                    let mut visuals = if theme.dark {
+                        egui::Visuals::dark()
+                    } else {
+                        egui::Visuals::light()
+                    };
+                    visuals.selection.bg_fill =
+                        egui::Color32::from_rgb(theme.accent.r, theme.accent.g, theme.accent.b);
+                    egui.egui_ctx.set_visuals(visuals);
+                }
+                None => egui.egui_ctx.set_theme(egui::ThemePreference::System),
+            }
+        }
+
+        if let Ok(mut prefs) = self.prefs.try_borrow_mut() {
+            match &theme {
+                Some(theme) => prefs.set("theme.id", theme.id.as_str()),
+                None => {
+                    prefs.remove("theme.id");
+                }
+            }
+            save_prefs(&self.prefs_path, &prefs);
+        }
+
+        let url = self.build_start_page(None);
         *self.home_url.borrow_mut() = url.clone();
-        webview.load(url);
+        if webview
+            .url()
+            .map(|url| url.scheme() == "data")
+            .unwrap_or(false)
+        {
+            webview.load(url);
+        }
     }
 
     fn complete_onboarding(&self) {
@@ -353,15 +415,134 @@ impl AppState {
             prefs.set_bool("onboarding.completed", true);
             save_prefs(&self.prefs_path, &prefs);
         }
-        let url = {
-            let theme = self.theme.borrow();
-            start_page::start_page_url(&StartPageOptions {
-                theme: theme.as_ref(),
-                onboarding: None,
-                layout: &self.layout,
-            })
-        };
+        let url = self.build_start_page(None);
         *self.home_url.borrow_mut() = url;
+    }
+
+    fn process_commands(&self, webview: &WebView) {
+        let commands = self.chrome.borrow_mut().take_commands();
+        for command in commands {
+            match command {
+                ChromeCommand::Load(input) => {
+                    if input.trim() == "cuqui://start" {
+                        webview.load(self.home_url.borrow().clone());
+                    } else {
+                        webview.load(bangs::resolve_input(&input));
+                    }
+                }
+                ChromeCommand::Back => {
+                    let _ = webview.go_back(1);
+                }
+                ChromeCommand::Forward => {
+                    let _ = webview.go_forward(1);
+                }
+                ChromeCommand::Reload => webview.reload(),
+                ChromeCommand::NewTab => {
+                    let mut tabs = self.tabs.borrow_mut();
+                    tabs.open_tab("Start Page", self.home_url.borrow().to_string(), now_ms());
+                    load_active_tab(webview, &tabs);
+                }
+                ChromeCommand::CloseActiveTab => {
+                    let mut tabs = self.tabs.borrow_mut();
+                    let active = tabs.active_tab_id();
+                    tabs.close_tab(active, now_ms());
+                    load_active_tab(webview, &tabs);
+                }
+                ChromeCommand::NextTab => {
+                    let mut tabs = self.tabs.borrow_mut();
+                    tabs.cycle_tab(true, now_ms());
+                    load_active_tab(webview, &tabs);
+                }
+                ChromeCommand::PreviousTab => {
+                    let mut tabs = self.tabs.borrow_mut();
+                    tabs.cycle_tab(false, now_ms());
+                    load_active_tab(webview, &tabs);
+                }
+                ChromeCommand::ActivateTab(id) => {
+                    let mut tabs = self.tabs.borrow_mut();
+                    tabs.activate_tab(id, now_ms());
+                    load_active_tab(webview, &tabs);
+                }
+                ChromeCommand::CloseTab(id) => {
+                    let mut tabs = self.tabs.borrow_mut();
+                    tabs.close_tab(id, now_ms());
+                    load_active_tab(webview, &tabs);
+                }
+                ChromeCommand::SwitchSpace(index) => {
+                    let space = SpaceId::from_index(index).unwrap_or(SpaceId::Personal);
+                    let mut tabs = self.tabs.borrow_mut();
+                    if tabs.switch_space(space, now_ms()).is_none() {
+                        tabs.open_tab("Start Page", self.home_url.borrow().to_string(), now_ms());
+                    }
+                    load_active_tab(webview, &tabs);
+                }
+                ChromeCommand::OpenStartPage | ChromeCommand::ReloadStartPage => {
+                    webview.load(self.home_url.borrow().clone());
+                }
+                ChromeCommand::ApplyTheme => self.apply_theme(webview),
+                ChromeCommand::ToggleTheme => self.cycle_theme(webview),
+            }
+        }
+    }
+
+    /// Debug aid: with `CUQUI_SCREENSHOT=<path>` set, writes the composed frame
+    /// (page + chrome) to a PNG and exits. Used to check rendering headlessly.
+    fn capture_debug_frame(&self) {
+        use std::sync::OnceLock;
+        use std::time::Instant;
+
+        let Some(path) = std::env::var_os("CUQUI_SCREENSHOT") else {
+            return;
+        };
+        static START: OnceLock<Instant> = OnceLock::new();
+        let start = START.get_or_init(Instant::now);
+        if start.elapsed() < std::time::Duration::from_secs(4) {
+            // Give the page time to load, then capture on a later frame.
+            self.window.request_redraw();
+            return;
+        }
+        let size = self.window.inner_size();
+        let rect = webrender_api::units::DeviceIntRect::from_size(
+            webrender_api::units::DeviceIntSize::new(size.width as i32, size.height as i32),
+        );
+        if let Some(image) = self.window_rendering_context.read_to_image(rect) {
+            let _ = image.save(std::path::Path::new(&path));
+            std::process::exit(0);
+        }
+        warn!("Failed to read the rendered frame for CUQUI_SCREENSHOT");
+    }
+
+    fn redraw(&self) {
+        let webviews = self.webviews.borrow();
+        let Some(webview) = webviews.last() else {
+            return;
+        };
+        let window = &self.window;
+
+        let _ = self.window_rendering_context.make_current();
+        {
+            let tabs = self.tabs.borrow();
+            let mut chrome = self.chrome.borrow_mut();
+            let mut egui = self.egui.borrow_mut();
+
+            egui.run(window, |ui| {
+                let context = ChromeContext {
+                    tabs: &tabs,
+                    webview,
+                    webview_context: &self.webview_context,
+                    webview_rect: &self.webview_rect,
+                    last_webview_size: &self.last_webview_size,
+                };
+                chrome.draw(ui, &context);
+            });
+
+            self.window_rendering_context.prepare_for_rendering();
+            egui.paint(window);
+            self.capture_debug_frame();
+            self.window_rendering_context.present();
+        }
+
+        self.process_commands(webview);
     }
 }
 
@@ -374,6 +555,18 @@ impl servo::WebViewDelegate for AppState {
         if self.onboarding_pending.get() && url.scheme() != "data" {
             self.complete_onboarding();
         }
+
+        let title = self
+            .tabs
+            .try_borrow()
+            .ok()
+            .and_then(|tabs| tabs.active_tab().map(|tab| tab.title.clone()))
+            .unwrap_or_default();
+        if let Ok(mut chrome) = self.chrome.try_borrow_mut() {
+            chrome.set_location(url.as_str());
+            chrome.record_visit(&title, url.as_str());
+        }
+
         if let Ok(mut tabs) = self.tabs.try_borrow_mut() {
             let active = tabs.active_tab_id();
             tabs.update_tab(active, None, Some(url.as_str()), now_ms());
@@ -428,42 +621,71 @@ impl ApplicationHandler<WakerEvent> for App {
                 .expect("Failed to create winit Window");
             let window_handle = window.window_handle().expect("Failed to get window handle");
 
-            let rendering_context = Rc::new(
+            let window_rendering_context = Rc::new(
                 WindowRenderingContext::new(display_handle, window_handle, window.inner_size())
                     .expect("Could not create RenderingContext for window."),
             );
-
-            let _ = rendering_context.make_current();
+            let _ = window_rendering_context.make_current();
+            let webview_context =
+                Rc::new(window_rendering_context.offscreen_context(window.inner_size()));
 
             let servo = ServoBuilder::default()
                 .event_loop_waker(Box::new(waker))
                 .build();
             servo.setup_logging();
 
+            let egui = EguiGlow::new(
+                event_loop,
+                window_rendering_context.glow_gl_api(),
+                None,
+                None,
+                false,
+            );
+            if let Some(theme) = config.theme.as_ref() {
+                let mut visuals = if theme.dark {
+                    egui::Visuals::dark()
+                } else {
+                    egui::Visuals::light()
+                };
+                visuals.selection.bg_fill =
+                    egui::Color32::from_rgb(theme.accent.r, theme.accent.g, theme.accent.b);
+                egui.egui_ctx.set_visuals(visuals);
+            }
+
+            let mut chrome = ChromeUi::new(config.theme, config.layout);
+            // Debug aid for screenshot runs: CUQUI_DEBUG_UI=settings|palette.
+            match std::env::var("CUQUI_DEBUG_UI").as_deref() {
+                Ok("settings") => chrome.settings_open = true,
+                Ok("palette") => chrome.open_palette(),
+                _ => {}
+            }
             let start_url = config.home_url.as_str().to_string();
+
             let app_state = Rc::new(AppState {
                 window,
                 servo,
-                rendering_context,
+                window_rendering_context,
+                webview_context: webview_context.clone(),
+                egui: RefCell::new(egui),
+                chrome: RefCell::new(chrome),
                 webviews: Default::default(),
                 home_url: RefCell::new(config.home_url),
-                theme: RefCell::new(config.theme),
-                layout: config.layout,
                 tabs: RefCell::new(SpaceManager::new(start_url, now_ms())),
                 prefs: RefCell::new(config.prefs),
                 prefs_path: config.prefs_path,
                 onboarding_pending: Cell::new(config.onboarding_pending),
                 cursor_position: Cell::default(),
                 modifiers: Cell::default(),
+                webview_rect: Cell::new(egui::Rect::ZERO),
+                last_webview_size: Cell::new((0, 0)),
             });
 
             // Make a new WebView and assign the `AppState` as the delegate.
-            let webview =
-                WebViewBuilder::new(&app_state.servo, app_state.rendering_context.clone())
-                    .url(config.initial_url)
-                    .hidpi_scale_factor(Scale::new(app_state.window.scale_factor() as f32))
-                    .delegate(app_state.clone())
-                    .build();
+            let webview = WebViewBuilder::new(&app_state.servo, webview_context)
+                .url(config.initial_url)
+                .hidpi_scale_factor(Scale::new(app_state.window.scale_factor() as f32))
+                .delegate(app_state.clone())
+                .build();
 
             app_state.webviews.borrow_mut().push(webview);
             *self = Self::Running(app_state);
@@ -486,23 +708,48 @@ impl ApplicationHandler<WakerEvent> for App {
             state.servo.spin_event_loop();
         }
 
-        match event {
+        // Structural events are handled regardless of egui.
+        match &event {
             WindowEvent::CloseRequested => {
                 event_loop.exit();
+                return;
             }
-            WindowEvent::RedrawRequested => {
-                if let Self::Running(state) = self {
-                    if let Some(webview) = state.webviews.borrow().last() {
-                        webview.paint();
-                        state.rendering_context.present();
+            WindowEvent::Resized(new_size) => {
+                if new_size.width > 0 && new_size.height > 0 {
+                    if let Self::Running(state) = self {
+                        state.window_rendering_context.resize(*new_size);
                     }
                 }
             }
-            WindowEvent::Resized(new_size) => {
+            WindowEvent::ModifiersChanged(modifiers) => {
                 if let Self::Running(state) = self {
-                    if let Some(webview) = state.webviews.borrow().last() {
-                        webview.resize(new_size);
-                    }
+                    state.modifiers.set(modifiers.state());
+                }
+            }
+            _ => {}
+        }
+
+        // egui sees every event first.
+        let consumed = if let Self::Running(state) = self {
+            let response = state
+                .egui
+                .borrow_mut()
+                .on_window_event(&state.window, &event);
+            if response.repaint && event != WindowEvent::RedrawRequested {
+                state.window.request_redraw();
+            }
+            response.consumed
+        } else {
+            false
+        };
+
+        match event {
+            WindowEvent::CloseRequested
+            | WindowEvent::Resized(_)
+            | WindowEvent::ModifiersChanged(_) => {}
+            WindowEvent::RedrawRequested => {
+                if let Self::Running(state) = self {
+                    state.redraw();
                 }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -519,17 +766,17 @@ impl ApplicationHandler<WakerEvent> for App {
                     }
                 }
             }
-            WindowEvent::ModifiersChanged(modifiers) => {
-                if let Self::Running(state) = self {
-                    state.modifiers.set(modifiers.state());
-                }
-            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let Self::Running(state) = self {
-                    state.handle_keyboard_input(&event);
+                    if !state.handle_shortcut(&event) && !consumed {
+                        state.forward_keyboard(&event);
+                    }
                 }
             }
             WindowEvent::Ime(ime) => {
+                if consumed {
+                    return;
+                }
                 if let Self::Running(state) = self {
                     if let Some(webview) = state.webviews.borrow().last() {
                         match ime {
@@ -550,16 +797,25 @@ impl ApplicationHandler<WakerEvent> for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 if let Self::Running(state) = self {
-                    let point = DevicePoint::new(position.x as f32, position.y as f32);
-                    state.cursor_position.set(point);
+                    let position = DevicePoint::new(position.x as f32, position.y as f32);
+                    state.cursor_position.set(position);
+                    if consumed {
+                        return;
+                    }
+                    let Some(local) = state.to_webview_point(position) else {
+                        return;
+                    };
                     if let Some(webview) = state.webviews.borrow().last() {
                         webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(
-                            point.into(),
+                            local.into(),
                         )));
                     }
                 }
             }
             WindowEvent::CursorLeft { .. } => {
+                if consumed {
+                    return;
+                }
                 if let Self::Running(state) = self {
                     if let Some(webview) = state.webviews.borrow().last() {
                         webview.notify_input_event(InputEvent::MouseLeftViewport(
@@ -575,18 +831,30 @@ impl ApplicationHandler<WakerEvent> for App {
                 button,
                 ..
             } => {
+                if consumed {
+                    return;
+                }
                 if let Self::Running(state) = self {
+                    let Some(local) = state.to_webview_point(state.cursor_position.get()) else {
+                        return;
+                    };
                     if let Some(webview) = state.webviews.borrow().last() {
                         webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
                             convert_mouse_button_action(button_state),
                             convert_mouse_button(button),
-                            state.cursor_position.get().into(),
+                            local.into(),
                         )));
                     }
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if consumed {
+                    return;
+                }
                 if let Self::Running(state) = self {
+                    let Some(local) = state.to_webview_point(state.cursor_position.get()) else {
+                        return;
+                    };
                     if let Some(webview) = state.webviews.borrow().last() {
                         let (delta_x, delta_y, mode) = match delta {
                             MouseScrollDelta::LineDelta(dx, dy) => {
@@ -604,13 +872,13 @@ impl ApplicationHandler<WakerEvent> for App {
                                 z: 0.0,
                                 mode,
                             },
-                            state.cursor_position.get().into(),
+                            local.into(),
                             convert_modifiers(state.modifiers.get()),
                         )));
                     }
                 }
             }
-            _ => (),
+            _ => {}
         }
     }
 }
