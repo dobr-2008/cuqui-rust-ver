@@ -1,0 +1,5 @@
+# Rust build output
+/target
+
+# Prebuilt Servo browser distribution (large binaries, downloaded separately)
+/servo-v0.9.0
