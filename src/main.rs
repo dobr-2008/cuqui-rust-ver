@@ -24,8 +24,8 @@ use egui_glow::EguiGlow;
 use euclid::Scale;
 use servo::{
     Cursor, InputEvent, KeyboardEvent, MouseButtonEvent, MouseLeftViewportEvent, MouseMoveEvent,
-    OffscreenRenderingContext, RenderingContext, Servo, ServoBuilder, UserContentManager,
-    UserScript, WebView, WebViewBuilder, WheelDelta, WheelEvent, WheelMode,
+    OffscreenRenderingContext, Preferences, RenderingContext, Servo, ServoBuilder,
+    UserContentManager, UserScript, WebView, WebViewBuilder, WheelDelta, WheelEvent, WheelMode,
     WindowRenderingContext,
 };
 use spaces::{SpaceId, SpaceManager};
@@ -642,7 +642,14 @@ impl ApplicationHandler<WakerEvent> for App {
             let webview_context =
                 Rc::new(window_rendering_context.offscreen_context(window.inner_size()));
 
+            // Servo ships a native IntersectionObserver implementation, but it
+            // is disabled by default in 0.9.0. Enable it; the compat.js shim
+            // only installs a polyfill when the native API is missing.
+            let mut preferences = Preferences::default();
+            preferences.dom_intersection_observer_enabled = true;
+
             let servo = ServoBuilder::default()
+                .preferences(preferences)
                 .event_loop_waker(Box::new(waker))
                 .build();
             servo.setup_logging();
