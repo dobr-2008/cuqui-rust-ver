@@ -40,10 +40,25 @@ Without a URL argument it opens `https://servo.org`.
 The build compiles the Servo engine from crates.io sources. Expect the first
 `cargo build` to take a very long time.
 
+## What works
+
+- Rendering and painting of web content in a native window
+- Mouse: movement, clicks, scrolling (with Shift for horizontal scroll)
+- Keyboard input forwarded to the page (typing, forms, shortcuts)
+- IME commit events
+- Window focus, resize, HiDPI scale changes, page-driven cursor changes
+- Page title reflected in the window title
+
+### Browser shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Alt+Left` / mouse back button | Back |
+| `Alt+Right` / mouse forward button | Forward |
+| `F5` / `Ctrl+R` | Reload |
+| `Alt+Home` | Go to the start page |
+
 ## Notes
 
-- Keyboard/mouse input wiring is intentionally minimal for now (scrolling, resizing and
-  painting work). Navigation can be added through `WebView::load` and the input `notify_*`
-  methods.
 - Servo's own repo has a strict "No AI" contribution policy; this project is independent and
   does not submit AI-generated code upstream.
