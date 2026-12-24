@@ -10,6 +10,42 @@
 (() => {
   "use strict";
 
+  // Servo uses a DissimilarOriginWindow as the global for cross-origin /
+  // sandboxed (opaque-origin) frames. Property lookups for anything not on
+  // the cross-origin whitelist then throw SecurityError instead of returning
+  // undefined, which breaks feature probes like `window.google && ...`
+  // (Google's xjs loader does exactly this). Pre-define the commonly probed
+  // globals with safe defaults so those lookups succeed.
+  const probeThrows = (fn) => {
+    try {
+      fn();
+      return false;
+    } catch (e) {
+      return true;
+    }
+  };
+  const safeDefine = (name, value) => {
+    try {
+      Object.defineProperty(window, name, {
+        value,
+        configurable: true,
+        writable: true,
+      });
+    } catch (e) {}
+  };
+
+  if (probeThrows(() => void window.google)) {
+    safeDefine("google", undefined);
+  }
+  if (probeThrows(() => void window.AsyncContext)) {
+    safeDefine("AsyncContext", undefined);
+  }
+  for (const key of ["localStorage", "sessionStorage"]) {
+    if (probeThrows(() => void window[key])) {
+      safeDefine(key, undefined);
+    }
+  }
+
   // Servo has no requestIdleCallback yet; a timeout is a safe stand-in.
   if (typeof window.requestIdleCallback === "undefined") {
     window.requestIdleCallback = (callback, options) =>
