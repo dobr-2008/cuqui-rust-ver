@@ -80,3 +80,11 @@ opt-level = 3   # build scripts and proc macros
 
 [profile.release]
 debug = false   # no debuginfo in release builds
+
+# Use a locally patched copy of servo-script-bindings (see patches/):
+# cross-origin property fallback returns `undefined` for properties that do
+# not exist on the target window (Chrome/Firefox behavior) instead of
+# throwing SecurityError, which breaks sites like Google Search that probe
+# `frame.google` / `frame.WIZ_global_data` on cross-origin iframes.
+[patch.crates-io]
+servo-script-bindings = { path = "patches/servo-script-bindings" }

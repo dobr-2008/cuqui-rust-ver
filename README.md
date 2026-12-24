@@ -33,8 +33,16 @@ example.
 ├── src/spaces.rs           # Spaces (Personal/Studio/Roam) and tab sessions
 ├── src/start_page.rs       # renders the start page as a data: URL
 ├── rust-toolchain.toml      # pinned Rust toolchain (matches Servo 0.9.0)
+├── patches/
+│   └── servo-script-bindings/  # vendored copy with one patch (see below)
 └── servo-v0.9.0/           # prebuilt Servo browser (servoshell), NOT tracked by git
 ```
+
+Servo patch: `servo-script-bindings`' `cross_origin_property_fallback` now returns
+`undefined` for properties that don't exist on a cross-origin window (matching
+Chrome/Firefox) instead of always throwing `SecurityError` — the latter breaks sites
+such as Google Search that probe `frame.google` / `frame.WIZ_global_data` on
+cross-origin iframes. Wired in via `[patch.crates-io]` in the root `Cargo.toml`.
 
 `servo-v0.9.0/` is the official Windows release of Servo (servoshell.exe plus its DLLs and
 resources). It is useful to try the engine without compiling anything, but it is ignored by git
